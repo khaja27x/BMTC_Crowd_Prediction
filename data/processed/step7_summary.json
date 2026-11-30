@@ -1,0 +1,109 @@
+{
+  "pipeline_duration_seconds": 18.87,
+  "stops_search_json": {
+    "path": "E:\\bmtc\\data\\processed\\stops_search.json",
+    "count": 10128,
+    "raw_size_bytes": 986011,
+    "raw_size_kb": 962.9,
+    "gzip_size_bytes": 240586,
+    "gzip_size_kb": 234.95,
+    "compression_ratio_pct": 24.4
+  },
+  "database": {
+    "db_size_bytes": 412241920,
+    "db_size_mb": 393.14,
+    "total_routes": 5063,
+    "total_stops": 10128,
+    "total_calendar": 61,
+    "total_trips": 69642,
+    "total_patterns": 8878,
+    "total_pattern_stops": 275859,
+    "total_stop_times": 2238693,
+    "indexes_created": 10,
+    "patterns_summary": {
+      "unique_patterns_count": 8878,
+      "min_trips_per_pattern": 1,
+      "max_trips_per_pattern": 230,
+      "avg_trips_per_pattern": 7.84,
+      "min_pattern_stops": 2,
+      "max_pattern_stops": 96,
+      "min_patterns_per_route": 1,
+      "max_patterns_per_route": 6,
+      "avg_patterns_per_route": 1.75
+    }
+  },
+  "integrity": {
+    "trips_referencing_invalid_routes": 0,
+    "trips_referencing_invalid_patterns": 0,
+    "pattern_stops_referencing_invalid_stops": 0,
+    "stop_times_referencing_invalid_trips": 0,
+    "stop_times_referencing_invalid_stops": 0,
+    "overnight_records_count": 2517,
+    "max_overnight_seconds": 97186,
+    "max_overnight_hours": 27.0,
+    "anomaly_duplicate_stop_rows_in_db": 2
+  },
+  "benchmarks": [
+    {
+      "corridor": "Majestic -> Whitefield",
+      "origin_matched": "Kempegowda Bus Station(Majestic/KBS) (5zunAhWl)",
+      "dest_matched": "White field Bus Stand (Bv2Ha4s7)",
+      "direct_routes_count": 3,
+      "direct_routes_sample": [
+        "335-G",
+        "335-G D31G-KDG",
+        "335-P"
+      ],
+      "patterns_matched": 3,
+      "scheduled_trips_sample": {
+        "departure": "08:36:21",
+        "arrival": "09:35:41",
+        "duration_mins": 59
+      },
+      "latency_stop_resolution_ms": 0.56,
+      "latency_pattern_match_sql_ms": 0.61,
+      "latency_trip_lookup_sql_ms": 0.25,
+      "total_sql_latency_ms": 0.86,
+      "total_end_to_end_ms": 1.43
+    },
+    {
+      "corridor": "Silk Board -> Hebbal",
+      "origin_matched": "Central Silk Board (qg3wD8Qt)",
+      "dest_matched": "Hebbala (Ao1qentb)",
+      "direct_routes_count": 6,
+      "direct_routes_sample": [
+        "500-D",
+        "500-DK",
+        "V-500D",
+        "V-500DH",
+        "V-DIVYA DARSHANA-1B",
+        "V-EXP 500D"
+      ],
+      "patterns_matched": 6,
+      "scheduled_trips_sample": {
+        "departure": "06:30:00",
+        "arrival": "07:53:11",
+        "duration_mins": 83
+      },
+      "latency_stop_resolution_ms": 0.18,
+      "latency_pattern_match_sql_ms": 0.26,
+      "latency_trip_lookup_sql_ms": 0.23,
+      "total_sql_latency_ms": 0.49,
+      "total_end_to_end_ms": 0.67
+    },
+    {
+      "corridor": "Banashankari -> ITPL",
+      "origin_matched": "Banashankari Bus Station (3GQJEct5)",
+      "dest_matched": "ITPL (7NXqKVZS)",
+      "direct_routes_count": 0,
+      "direct_routes_sample": [],
+      "patterns_matched": 0,
+      "scheduled_trips_sample": null,
+      "latency_stop_resolution_ms": 0.24,
+      "latency_pattern_match_sql_ms": 0.2,
+      "latency_trip_lookup_sql_ms": 0.0,
+      "total_sql_latency_ms": 0.2,
+      "total_end_to_end_ms": 0.45
+    }
+  ]
+}
