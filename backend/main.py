@@ -1,0 +1,87 @@
+"""FastAPI application entrypoint for BMTC Reliability and Crowd Prediction API."""
+
+import sqlite3
+from fastapi import FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from backend.database import get_db_connection, get_db_file_size, check_db_exists
+from backend.routes import router as routes_router
+
+app = FastAPI(
+    title="AI-Based BMTC Reliability and Crowd Prediction System API",
+    description="Backend API providing schedule search and reliability metrics for BMTC transit.",
+    version="0.1.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+
+# Restricted CORS configuration for local React/Vite development frontend
+ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ORIGINS,
+    allow_credentials=True,
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
+
+
+class HealthResponse(BaseModel):
+    status: str
+    database_status: str
+    database_file_size_bytes: int
+    total_stops: int
+    total_routes: int
+
+
+@app.get(
+    "/api/health",
+    response_model=HealthResponse,
+    summary="Service Health Check",
+    description="Verifies API status and read-only connectivity to the BMTC GTFS database.",
+    tags=["System"],
+)
+def get_health() -> HealthResponse:
+    """Verify database accessibility read-only and return system health metrics."""
+    if not check_db_exists():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Transit database is not initialized or file is missing.",
+        )
+
+    try:
+        file_size = get_db_file_size()
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) AS count FROM stops;")
+            stops_count = int(cursor.fetchone()["count"])
+
+            cursor.execute("SELECT COUNT(*) AS count FROM routes;")
+            routes_count = int(cursor.fetchone()["count"])
+
+        return HealthResponse(
+            status="ok",
+            database_status="connected_read_only",
+            database_file_size_bytes=file_size,
+            total_stops=stops_count,
+            total_routes=routes_count,
+        )
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to perform read-only query on transit database.",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Internal service health check failure.",
+        )
+
+
+app.include_router(routes_router)
+
