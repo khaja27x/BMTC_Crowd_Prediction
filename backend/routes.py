@@ -4,7 +4,7 @@ from typing import Optional
 import re
 import sqlite3
 from fastapi import APIRouter, Query, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.database import get_db_connection
 
@@ -64,6 +64,49 @@ class DirectRouteResponse(BaseModel):
     filter_day: Optional[str] = None
     filter_departure_after: Optional[str] = None
     options: list[DirectRouteOption]
+
+
+class TransferLeg(BaseModel):
+    route_id: str
+    route_short_name: str
+    route_long_name: Optional[str]
+    pattern_id: str
+    direction_id: int
+    source_sequence: int
+    destination_sequence: int
+    stops_between: int
+    trip_id: str
+    service_id: str
+    trip_headsign: Optional[str]
+    raw_departure_time: str
+    normalized_departure_time: str
+    departure_day_offset: int
+    raw_arrival_time: str
+    normalized_arrival_time: str
+    arrival_day_offset: int
+    duration_minutes: float
+
+
+class TransferOption(BaseModel):
+    transfer_stop: StopDetail
+    transfer_wait_minutes: float
+    total_journey_minutes: float
+    leg1: TransferLeg
+    leg2: TransferLeg
+
+
+class TransferRouteResponse(BaseModel):
+    from_stop: StopDetail
+    to_stop: StopDetail
+    total_options: int = Field(
+        ...,
+        description="Total count of valid transfer options matched before limit is applied",
+    )
+    filter_day: Optional[str] = None
+    filter_departure_after: Optional[str] = None
+    min_transfer_minutes: int
+    max_transfer_minutes: int
+    options: list[TransferOption]
 
 
 def parse_gtfs_time_to_seconds(time_str: str) -> int:
@@ -362,4 +405,353 @@ def get_direct_routes(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Database query error while searching direct routes.",
+        )
+
+
+@router.get(
+    "/transfer",
+    response_model=TransferRouteResponse,
+    summary="Search One-Transfer BMTC Bus Routes",
+    description="Find schedule-aware one-transfer bus routes between two BMTC stops using GTFS patterns and trip timings.",
+)
+def get_transfer_routes(
+    from_stop_id: str = Query(..., description="BMTC origin stop ID (e.g. '3GQJEct5')"),
+    to_stop_id: str = Query(..., description="BMTC destination stop ID (e.g. '7NXqKVZS')"),
+    day: Optional[str] = Query(None, description="Optional service day filter: monday through sunday"),
+    departure_after: Optional[str] = Query(None, description="Optional earliest departure time (HH:MM:SS or HH:MM)"),
+    min_transfer_minutes: int = Query(5, ge=1, le=120, description="Minimum transfer buffer in minutes (default: 5)"),
+    max_transfer_minutes: int = Query(45, ge=1, le=240, description="Maximum transfer wait in minutes (default: 45)"),
+    limit: int = Query(5, ge=1, le=20, description="Maximum transfer options to return (default: 5, max: 20)"),
+) -> TransferRouteResponse:
+    """Execute parameterized schedule-aware one-transfer route search between origin and destination stops."""
+    orig_id = from_stop_id.strip() if isinstance(from_stop_id, str) else ""
+    dest_id = to_stop_id.strip() if isinstance(to_stop_id, str) else ""
+
+    # 1. Validation: Empty or same stop
+    if not orig_id or not dest_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Origin and destination stop IDs are required.",
+        )
+    if orig_id == dest_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Starting location and destination cannot be the same stop.",
+        )
+
+    # 2. Validation: Transfer minutes and limits
+    min_xfer = min_transfer_minutes if isinstance(min_transfer_minutes, int) else 5
+    max_xfer = max_transfer_minutes if isinstance(max_transfer_minutes, int) else 45
+    limit_val = limit if isinstance(limit, int) else 5
+
+    if min_xfer < 1 or max_xfer < 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Transfer minutes must be positive integers.",
+        )
+    if min_xfer > max_xfer:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"min_transfer_minutes ({min_xfer}) cannot exceed max_transfer_minutes ({max_xfer}).",
+        )
+    if limit_val < 1 or limit_val > 20:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"limit ({limit_val}) must be between 1 and 20.",
+        )
+
+    # 3. Validation: Day of week
+    day_col = None
+    if day is not None and isinstance(day, str):
+        cleaned_day = day.strip().lower()
+        if cleaned_day not in VALID_DAYS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid day parameter '{day}'. Must be one of: {', '.join(sorted(VALID_DAYS))}.",
+            )
+        day_col = cleaned_day
+
+    # 4. Validation: Departure time filter
+    departure_seconds = None
+    filter_departure_str = None
+    if departure_after is not None and isinstance(departure_after, str):
+        filter_departure_str = departure_after.strip()
+        try:
+            departure_seconds = parse_gtfs_time_to_seconds(filter_departure_str)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(e),
+            )
+
+    min_wait_sec = min_xfer * 60
+    max_wait_sec = max_xfer * 60
+
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+
+            # 5. Resolve stops & verify existence
+            cursor.execute(
+                "SELECT stop_id, stop_name, stop_lat, stop_lon FROM stops WHERE stop_id IN (?, ?);",
+                (orig_id, dest_id),
+            )
+            stop_rows = {row["stop_id"]: row for row in cursor.fetchall()}
+
+            if orig_id not in stop_rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Origin stop ID '{orig_id}' not found in BMTC dataset.",
+                )
+            if dest_id not in stop_rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Destination stop ID '{dest_id}' not found in BMTC dataset.",
+                )
+
+            from_stop = StopDetail(
+                stop_id=stop_rows[orig_id]["stop_id"],
+                stop_name=stop_rows[orig_id]["stop_name"],
+                stop_lat=stop_rows[orig_id]["stop_lat"],
+                stop_lon=stop_rows[orig_id]["stop_lon"],
+            )
+            to_stop = StopDetail(
+                stop_id=stop_rows[dest_id]["stop_id"],
+                stop_name=stop_rows[dest_id]["stop_name"],
+                stop_lat=stop_rows[dest_id]["stop_lat"],
+                stop_lon=stop_rows[dest_id]["stop_lon"],
+            )
+
+            # 6. Build transfer query with materialized CTEs and indexed seeks
+            query_params: list = [orig_id, dest_id, min_wait_sec, max_wait_sec]
+
+            if day_col:
+                calendar_join_1 = f"JOIN calendar c1 ON t1.service_id = c1.service_id AND c1.{day_col} = 1"
+                calendar_join_2 = f"JOIN calendar c2 ON t2.service_id = c2.service_id AND c2.{day_col} = 1"
+                day_where_clause = ""
+            else:
+                calendar_join_1 = "JOIN calendar c1 ON t1.service_id = c1.service_id"
+                calendar_join_2 = "JOIN calendar c2 ON t2.service_id = c2.service_id"
+                day_where_clause = """
+                  AND (
+                      (c1.monday = 1 AND c2.monday = 1) OR
+                      (c1.tuesday = 1 AND c2.tuesday = 1) OR
+                      (c1.wednesday = 1 AND c2.wednesday = 1) OR
+                      (c1.thursday = 1 AND c2.thursday = 1) OR
+                      (c1.friday = 1 AND c2.friday = 1) OR
+                      (c1.saturday = 1 AND c2.saturday = 1) OR
+                      (c1.sunday = 1 AND c2.sunday = 1)
+                  )
+                """
+
+            dep_after_clause = ""
+            if departure_seconds is not None:
+                dep_after_clause = "AND st_orig.departure_seconds >= ?"
+                query_params.append(departure_seconds)
+
+            transfer_sql = f"""
+            WITH leg1_pat AS MATERIALIZED (
+                SELECT ps_orig.pattern_id, ps_orig.stop_sequence AS orig_seq,
+                       ps_xfer.stop_id AS xfer_stop_id, ps_xfer.stop_sequence AS xfer1_seq,
+                       (ps_xfer.stop_sequence - ps_orig.stop_sequence - 1) AS leg1_stops
+                FROM pattern_stops ps_orig
+                JOIN pattern_stops ps_xfer
+                    ON ps_orig.pattern_id = ps_xfer.pattern_id
+                WHERE ps_orig.stop_id = ?
+                  AND ps_xfer.stop_sequence > ps_orig.stop_sequence
+            ),
+            leg2_pat AS MATERIALIZED (
+                SELECT ps_dest.pattern_id, ps_dest.stop_sequence AS dest_seq,
+                       ps_xfer.stop_id AS xfer_stop_id, ps_xfer.stop_sequence AS xfer2_seq,
+                       (ps_dest.stop_sequence - ps_xfer.stop_sequence - 1) AS leg2_stops
+                FROM pattern_stops ps_dest
+                JOIN pattern_stops ps_xfer
+                    ON ps_dest.pattern_id = ps_xfer.pattern_id
+                WHERE ps_dest.stop_id = ?
+                  AND ps_xfer.stop_sequence < ps_dest.stop_sequence
+            ),
+            candidate_pairs AS MATERIALIZED (
+                SELECT
+                    l1.pattern_id AS pat1_id,
+                    l1.orig_seq,
+                    l1.xfer1_seq,
+                    l1.leg1_stops,
+                    l2.pattern_id AS pat2_id,
+                    l2.xfer2_seq,
+                    l2.dest_seq,
+                    l2.leg2_stops,
+                    l1.xfer_stop_id
+                FROM leg1_pat l1
+                JOIN leg2_pat l2 ON l1.xfer_stop_id = l2.xfer_stop_id
+            )
+            SELECT
+                cp.xfer_stop_id,
+                s_xfer.stop_name AS xfer_stop_name,
+                s_xfer.stop_lat AS xfer_stop_lat,
+                s_xfer.stop_lon AS xfer_stop_lon,
+
+                r1.route_id AS r1_id,
+                r1.route_short_name AS r1_name,
+                r1.route_long_name AS r1_long,
+                tp1.pattern_id AS pat1_id,
+                tp1.direction_id AS dir1,
+                t1.trip_id AS trip1_id,
+                t1.service_id AS s1_id,
+                t1.trip_headsign AS headsign1,
+                st_orig.departure_time_text AS dep1_text,
+                st_orig.departure_seconds AS dep1_sec,
+                st_xfer1.arrival_time_text AS arr1_text,
+                st_xfer1.arrival_seconds AS arr1_sec,
+                cp.orig_seq,
+                cp.xfer1_seq,
+                cp.leg1_stops,
+
+                r2.route_id AS r2_id,
+                r2.route_short_name AS r2_name,
+                r2.route_long_name AS r2_long,
+                tp2.pattern_id AS pat2_id,
+                tp2.direction_id AS dir2,
+                t2.trip_id AS trip2_id,
+                t2.service_id AS s2_id,
+                t2.trip_headsign AS headsign2,
+                st_xfer2.departure_time_text AS dep2_text,
+                st_xfer2.departure_seconds AS dep2_sec,
+                st_dest.arrival_time_text AS arr2_text,
+                st_dest.arrival_seconds AS arr2_sec,
+                cp.xfer2_seq,
+                cp.dest_seq,
+                cp.leg2_stops,
+
+                (st_xfer2.departure_seconds - st_xfer1.arrival_seconds) AS wait_seconds,
+                (st_dest.arrival_seconds - st_orig.departure_seconds) AS journey_seconds
+            FROM candidate_pairs cp
+            JOIN stops s_xfer ON cp.xfer_stop_id = s_xfer.stop_id
+            JOIN trip_patterns tp1 ON cp.pat1_id = tp1.pattern_id
+            JOIN routes r1 ON tp1.route_id = r1.route_id
+            JOIN trips t1 ON cp.pat1_id = t1.pattern_id
+            {calendar_join_1}
+            JOIN stop_times st_orig ON t1.trip_id = st_orig.trip_id AND st_orig.stop_sequence = cp.orig_seq
+            JOIN stop_times st_xfer1 ON t1.trip_id = st_xfer1.trip_id AND st_xfer1.stop_sequence = cp.xfer1_seq
+
+            JOIN trip_patterns tp2 ON cp.pat2_id = tp2.pattern_id
+            JOIN routes r2 ON tp2.route_id = r2.route_id
+            JOIN trips t2 ON cp.pat2_id = t2.pattern_id
+            {calendar_join_2}
+            JOIN stop_times st_xfer2 ON t2.trip_id = st_xfer2.trip_id AND st_xfer2.stop_sequence = cp.xfer2_seq
+            JOIN stop_times st_dest ON t2.trip_id = st_dest.trip_id AND st_dest.stop_sequence = cp.dest_seq
+
+            WHERE (st_xfer2.departure_seconds - st_xfer1.arrival_seconds) >= ?
+              AND (st_xfer2.departure_seconds - st_xfer1.arrival_seconds) <= ?
+              {dep_after_clause}
+              {day_where_clause}
+            ORDER BY journey_seconds ASC, wait_seconds ASC, st_orig.departure_seconds ASC;
+            """
+            cursor.execute(transfer_sql, query_params)
+
+            seen_trip_pairs: set[tuple[str, str]] = set()
+            deduplicated_options: list[TransferOption] = []
+
+            for row in cursor.fetchall():
+                trip_pair_key = (row["trip1_id"], row["trip2_id"])
+                if trip_pair_key in seen_trip_pairs:
+                    continue
+                seen_trip_pairs.add(trip_pair_key)
+
+                raw_dep1, norm_dep1, dep1_offset = format_seconds_to_gtfs_time(
+                    row["dep1_sec"], row["dep1_text"]
+                )
+                raw_arr1, norm_arr1, arr1_offset = format_seconds_to_gtfs_time(
+                    row["arr1_sec"], row["arr1_text"]
+                )
+                raw_dep2, norm_dep2, dep2_offset = format_seconds_to_gtfs_time(
+                    row["dep2_sec"], row["dep2_text"]
+                )
+                raw_arr2, norm_arr2, arr2_offset = format_seconds_to_gtfs_time(
+                    row["arr2_sec"], row["arr2_text"]
+                )
+
+                leg1_duration = round((row["arr1_sec"] - row["dep1_sec"]) / 60.0, 1)
+                leg2_duration = round((row["arr2_sec"] - row["dep2_sec"]) / 60.0, 1)
+                wait_minutes = round(row["wait_seconds"] / 60.0, 1)
+                total_journey_minutes = round(row["journey_seconds"] / 60.0, 1)
+
+                leg1 = TransferLeg(
+                    route_id=row["r1_id"],
+                    route_short_name=row["r1_name"],
+                    route_long_name=row["r1_long"],
+                    pattern_id=row["pat1_id"],
+                    direction_id=row["dir1"],
+                    source_sequence=row["orig_seq"],
+                    destination_sequence=row["xfer1_seq"],
+                    stops_between=row["leg1_stops"],
+                    trip_id=row["trip1_id"],
+                    service_id=row["s1_id"],
+                    trip_headsign=row["headsign1"],
+                    raw_departure_time=raw_dep1,
+                    normalized_departure_time=norm_dep1,
+                    departure_day_offset=dep1_offset,
+                    raw_arrival_time=raw_arr1,
+                    normalized_arrival_time=norm_arr1,
+                    arrival_day_offset=arr1_offset,
+                    duration_minutes=leg1_duration,
+                )
+
+                leg2 = TransferLeg(
+                    route_id=row["r2_id"],
+                    route_short_name=row["r2_name"],
+                    route_long_name=row["r2_long"],
+                    pattern_id=row["pat2_id"],
+                    direction_id=row["dir2"],
+                    source_sequence=row["xfer2_seq"],
+                    destination_sequence=row["dest_seq"],
+                    stops_between=row["leg2_stops"],
+                    trip_id=row["trip2_id"],
+                    service_id=row["s2_id"],
+                    trip_headsign=row["headsign2"],
+                    raw_departure_time=raw_dep2,
+                    normalized_departure_time=norm_dep2,
+                    departure_day_offset=dep2_offset,
+                    raw_arrival_time=raw_arr2,
+                    normalized_arrival_time=norm_arr2,
+                    arrival_day_offset=arr2_offset,
+                    duration_minutes=leg2_duration,
+                )
+
+                transfer_stop = StopDetail(
+                    stop_id=row["xfer_stop_id"],
+                    stop_name=row["xfer_stop_name"],
+                    stop_lat=row["xfer_stop_lat"],
+                    stop_lon=row["xfer_stop_lon"],
+                )
+
+                deduplicated_options.append(
+                    TransferOption(
+                        transfer_stop=transfer_stop,
+                        transfer_wait_minutes=wait_minutes,
+                        total_journey_minutes=total_journey_minutes,
+                        leg1=leg1,
+                        leg2=leg2,
+                    )
+                )
+
+            total_matched = len(deduplicated_options)
+            returned_options = deduplicated_options[:limit_val]
+
+            return TransferRouteResponse(
+                from_stop=from_stop,
+                to_stop=to_stop,
+                total_options=total_matched,
+                filter_day=day_col,
+                filter_departure_after=filter_departure_str,
+                min_transfer_minutes=min_xfer,
+                max_transfer_minutes=max_xfer,
+                options=returned_options,
+            )
+
+    except HTTPException:
+        raise
+    except sqlite3.Error as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database query error while searching transfer routes.",
         )
