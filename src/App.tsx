@@ -16,9 +16,18 @@ import {
   Search,
   AlertCircle,
   CheckCircle2,
+  Loader2,
 } from 'lucide-react'
 import bmtcHeroBg from './assets/bmtc-hero-bg.png'
 import bmtcBusLogo from './assets/bmtc-bus-logo.png'
+import { JourneyApiError, searchJourneyIntelligence } from './api/journeyApi'
+import AboutPage from './components/AboutPage'
+import JourneyResults from './components/JourneyResults'
+import RoutesPage from './components/RoutesPage'
+import type {
+  JourneyIntelligenceResponse,
+  JourneyMode,
+} from './types/journey'
 
 interface Stop {
   stop_id: string
@@ -48,11 +57,22 @@ export default function App() {
   
   // Form submission and validation states
   const [validationError, setValidationError] = useState<string | null>(null)
-  const [searchSubmitted, setSearchSubmitted] = useState(false)
+  const [selectedDay, setSelectedDay] = useState<string>('monday')
+  const [departureAfter, setDepartureAfter] = useState<string>('08:00')
+  const [selectedModes, setSelectedModes] = useState<JourneyMode[]>([
+    'direct',
+    'one_transfer',
+    'two_transfer',
+  ])
+  const [isLoading, setIsLoading] = useState(false)
+  const [apiError, setApiError] = useState<string | null>(null)
+  const [journeyResult, setJourneyResult] =
+    useState<JourneyIntelligenceResponse | null>(null)
 
   // Refs for click outside handling
   const fromContainerRef = useRef<HTMLDivElement>(null)
   const toContainerRef = useRef<HTMLDivElement>(null)
+  const searchAbortRef = useRef<AbortController | null>(null)
 
   // Fetch stops dataset on mount
   useEffect(() => {
@@ -126,7 +146,7 @@ export default function App() {
     setFromDropdownOpen(false)
     setFromHighlightedIndex(-1)
     setValidationError(null)
-    setSearchSubmitted(false)
+    setApiError(null)
   }
 
   const selectToStop = (stop: Stop) => {
@@ -135,7 +155,7 @@ export default function App() {
     setToDropdownOpen(false)
     setToHighlightedIndex(-1)
     setValidationError(null)
-    setSearchSubmitted(false)
+    setApiError(null)
   }
 
   const handleFromKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -198,45 +218,99 @@ export default function App() {
     setToLocation(tempLoc)
     setSelectedToStop(tempStop)
     setValidationError(null)
-    setSearchSubmitted(false)
+    setApiError(null)
+    setJourneyResult(null)
     setFromDropdownOpen(false)
     setToDropdownOpen(false)
   }
 
-  const handleSearch = (e: FormEvent) => {
-    e.preventDefault()
+  const toggleMode = (mode: JourneyMode) => {
+    setSelectedModes((prev) => {
+      if (prev.includes(mode)) {
+        if (prev.length === 1) return prev
+        return prev.filter((m) => m !== mode)
+      }
+      return [...prev, mode]
+    })
+  }
+
+  const executeSearch = async () => {
+    if (isLoading) return
     const trimmedFrom = fromLocation.trim()
     const trimmedTo = toLocation.trim()
 
     if (!trimmedFrom || !trimmedTo) {
       setValidationError('Please enter both starting location and destination.')
-      setSearchSubmitted(false)
+      setJourneyResult(null)
       return
     }
 
     if (!selectedFromStop) {
-      setValidationError(`"${trimmedFrom}" is not a recognized BMTC stop. Please select a valid starting location from the suggestions.`)
-      setSearchSubmitted(false)
+      setValidationError(
+        `"${trimmedFrom}" is not a recognized BMTC stop. Please select a valid starting location from the suggestions.`,
+      )
+      setJourneyResult(null)
       return
     }
 
     if (!selectedToStop) {
-      setValidationError(`"${trimmedTo}" is not a recognized BMTC stop. Please select a valid destination from the suggestions.`)
-      setSearchSubmitted(false)
+      setValidationError(
+        `"${trimmedTo}" is not a recognized BMTC stop. Please select a valid destination from the suggestions.`,
+      )
+      setJourneyResult(null)
       return
     }
 
     if (
       selectedFromStop.stop_id === selectedToStop.stop_id ||
-      selectedFromStop.stop_name.toLowerCase() === selectedToStop.stop_name.toLowerCase()
+      selectedFromStop.stop_name.toLowerCase() ===
+        selectedToStop.stop_name.toLowerCase()
     ) {
-      setValidationError('Starting location and destination cannot be the same stop.')
-      setSearchSubmitted(false)
+      setValidationError(
+        'Starting location and destination cannot be the same stop.',
+      )
+      setJourneyResult(null)
       return
     }
 
     setValidationError(null)
-    setSearchSubmitted(true)
+    setApiError(null)
+    setIsLoading(true)
+
+    searchAbortRef.current?.abort()
+    const controller = new AbortController()
+    searchAbortRef.current = controller
+
+    try {
+      const response = await searchJourneyIntelligence(
+        {
+          from_stop_id: selectedFromStop.stop_id,
+          to_stop_id: selectedToStop.stop_id,
+          day: selectedDay || null,
+          departure_after: departureAfter.trim() || null,
+          modes: selectedModes,
+          min_transfer_minutes: 5,
+          max_transfer_minutes: 45,
+          limit_per_mode: 5,
+        },
+        { signal: controller.signal },
+      )
+      setJourneyResult(response)
+    } catch (err) {
+      const msg =
+        err instanceof JourneyApiError
+          ? err.message
+          : 'Unexpected error while fetching BMTC journeys.'
+      setApiError(msg)
+      setJourneyResult(null)
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleSearch = (e: FormEvent) => {
+    e.preventDefault()
+    void executeSearch()
   }
 
   const navItems = [
@@ -424,7 +498,11 @@ export default function App() {
         )}
       </header>
 
-      {activeNav === 'Plan Journey' ? (
+      {activeNav === 'Routes' ? (
+        <RoutesPage />
+      ) : activeNav === 'About' ? (
+        <AboutPage />
+      ) : activeNav === 'Plan Journey' ? (
         /* Journey Planner Form View */
         <main className="relative z-20 flex-1 flex flex-col justify-center items-center max-w-7xl mx-auto w-full px-4 sm:px-8 py-8 sm:py-14">
           <div className="max-w-lg w-full p-6 sm:p-9 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/70 shadow-[0_12px_40px_rgba(0,0,0,0.08)] animate-in fade-in zoom-in-95 duration-200">
@@ -465,7 +543,7 @@ export default function App() {
                         setFromDropdownOpen(true)
                         setFromHighlightedIndex(-1)
                         setValidationError(null)
-                        setSearchSubmitted(false)
+                        setApiError(null)
                       }}
                       onFocus={() => {
                         if (fromLocation.trim()) setFromDropdownOpen(true)
@@ -492,7 +570,7 @@ export default function App() {
                         setSelectedFromStop(null)
                         setFromDropdownOpen(false)
                         setValidationError(null)
-                        setSearchSubmitted(false)
+                        setApiError(null)
                       }}
                       className="p-1.5 mr-2 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                       aria-label="Clear starting location"
@@ -593,7 +671,7 @@ export default function App() {
                         setToDropdownOpen(true)
                         setToHighlightedIndex(-1)
                         setValidationError(null)
-                        setSearchSubmitted(false)
+                        setApiError(null)
                       }}
                       onFocus={() => {
                         if (toLocation.trim()) setToDropdownOpen(true)
@@ -620,7 +698,7 @@ export default function App() {
                         setSelectedToStop(null)
                         setToDropdownOpen(false)
                         setValidationError(null)
-                        setSearchSubmitted(false)
+                        setApiError(null)
                       }}
                       className="p-1.5 mr-2 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                       aria-label="Clear destination"
@@ -680,6 +758,75 @@ export default function App() {
                 )}
               </div>
 
+              {/* Schedule & Mode Filters */}
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <div className="rounded-2xl bg-white/80 border border-slate-200/90 px-3 py-2 text-left">
+                  <label
+                    htmlFor="day-select"
+                    className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider"
+                  >
+                    Day
+                  </label>
+                  <select
+                    id="day-select"
+                    value={selectedDay}
+                    onChange={(e) => setSelectedDay(e.target.value)}
+                    className="w-full bg-transparent text-slate-900 font-medium text-xs sm:text-sm focus:outline-none cursor-pointer"
+                  >
+                    <option value="">Any day</option>
+                    <option value="monday">Monday</option>
+                    <option value="tuesday">Tuesday</option>
+                    <option value="wednesday">Wednesday</option>
+                    <option value="thursday">Thursday</option>
+                    <option value="friday">Friday</option>
+                    <option value="saturday">Saturday</option>
+                    <option value="sunday">Sunday</option>
+                  </select>
+                </div>
+
+                <div className="rounded-2xl bg-white/80 border border-slate-200/90 px-3 py-2 text-left">
+                  <label
+                    htmlFor="departure-time-input"
+                    className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider"
+                  >
+                    Departure After
+                  </label>
+                  <input
+                    id="departure-time-input"
+                    type="time"
+                    value={departureAfter}
+                    onChange={(e) => setDepartureAfter(e.target.value)}
+                    className="w-full bg-transparent text-slate-900 font-medium text-xs sm:text-sm focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+                {(
+                  [
+                    { id: 'direct', label: 'Direct' },
+                    { id: 'one_transfer', label: '1-Transfer' },
+                    { id: 'two_transfer', label: '2-Transfer' },
+                  ] as const
+                ).map((mode) => {
+                  const active = selectedModes.includes(mode.id)
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => toggleMode(mode.id)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#13845B] text-white border-[#13845B]'
+                          : 'bg-white/80 text-slate-600 border-slate-300 hover:border-slate-400'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  )
+                })}
+              </div>
+
               {/* Validation Error Alert */}
               {validationError && (
                 <div
@@ -695,31 +842,31 @@ export default function App() {
               {/* Search Routes Button */}
               <button
                 type="submit"
-                className="mt-2 w-full flex items-center justify-center gap-2 py-3 sm:py-3.5 px-6 rounded-full font-semibold text-sm sm:text-base text-white bg-gradient-to-r from-sky-400 to-blue-600 hover:from-sky-500 hover:to-blue-700 shadow-[0_4px_16px_rgba(37,99,235,0.35)] hover:shadow-[0_6px_20px_rgba(37,99,235,0.5)] transition-all duration-200 active:scale-95 cursor-pointer"
+                disabled={isLoading}
+                className="mt-2 w-full flex items-center justify-center gap-2 py-3 sm:py-3.5 px-6 rounded-full font-semibold text-sm sm:text-base text-white bg-gradient-to-r from-[#13845B] to-emerald-600 hover:from-[#0f6c4a] hover:to-emerald-700 disabled:opacity-65 disabled:cursor-not-allowed shadow-[0_4px_16px_rgba(19,132,91,0.35)] hover:shadow-[0_6px_20px_rgba(19,132,91,0.5)] transition-all duration-200 active:scale-95 cursor-pointer"
               >
-                <Search className="w-4 h-4 sm:w-5 sm:h-5 text-white/95" />
-                <span>Search Routes</span>
+                {isLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin text-white/95" />
+                    <span>Searching Routes...</span>
+                  </>
+                ) : (
+                  <>
+                    <Search className="w-4 h-4 sm:w-5 sm:h-5 text-white/95" />
+                    <span>Search Routes</span>
+                  </>
+                )}
               </button>
             </form>
+          </div>
 
-            {/* Informational Message on Valid Submission */}
-            {searchSubmitted && (
-              <div
-                id="info-message"
-                role="status"
-                className="mt-5 p-4 rounded-2xl bg-sky-50/95 border border-sky-200/90 shadow-sm text-left flex items-start gap-3 animate-in fade-in slide-in-from-top-1 duration-200"
-              >
-                <Info className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                <div className="flex flex-col">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-blue-800">
-                    Route Query: {fromLocation} → {toLocation}
-                  </span>
-                  <p className="mt-1 text-sm text-slate-700 leading-snug font-medium">
-                    Route data and crowd prediction services are not connected yet.
-                  </p>
-                </div>
-              </div>
-            )}
+          <div className="w-full max-w-3xl">
+            <JourneyResults
+              data={journeyResult}
+              isLoading={isLoading}
+              error={apiError}
+              onRetry={() => void executeSearch()}
+            />
           </div>
         </main>
       ) : (

@@ -1,5 +1,6 @@
 """Database connection and lifecycle utilities for BMTC GTFS database."""
 
+import os
 from pathlib import Path
 import sqlite3
 from contextlib import contextmanager
@@ -7,7 +8,12 @@ from typing import Generator
 
 # Project root is the parent directory of this backend package
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = PROJECT_ROOT / "data" / "processed" / "bmtc_gtfs.db"
+_ENV_DB_PATH = os.getenv("BMTC_DB_PATH", "").strip()
+DB_PATH = (
+    Path(_ENV_DB_PATH).expanduser().resolve()
+    if _ENV_DB_PATH
+    else PROJECT_ROOT / "data" / "processed" / "bmtc_gtfs.db"
+)
 
 
 def get_db_path() -> Path:

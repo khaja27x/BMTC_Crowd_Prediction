@@ -1,24 +1,21 @@
 """Direct route search engine and endpoints for BMTC GTFS database."""
 
 from typing import Optional
-import re
 import sqlite3
 from fastapi import APIRouter, Query, HTTPException, status
 from pydantic import BaseModel, Field
 
 from backend.database import get_db_connection
+from backend.schemas import (
+    StopDetail,
+    TIME_PATTERN,
+    VALID_DAYS,
+    format_seconds_to_gtfs_time,
+    parse_gtfs_time_to_seconds,
+)
+from backend.two_transfer import TwoTransferSearchResult, search_two_transfer_routes
 
 router = APIRouter(prefix="/api/routes", tags=["Routes"])
-
-VALID_DAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
-TIME_PATTERN = re.compile(r"^(\d+):([0-5]\d)(?::([0-5]\d))?$")
-
-
-class StopDetail(BaseModel):
-    stop_id: str
-    stop_name: str
-    stop_lat: float
-    stop_lon: float
 
 
 class IntermediateStop(BaseModel):
@@ -107,35 +104,6 @@ class TransferRouteResponse(BaseModel):
     min_transfer_minutes: int
     max_transfer_minutes: int
     options: list[TransferOption]
-
-
-def parse_gtfs_time_to_seconds(time_str: str) -> int:
-    """Parse GTFS time (HH:MM or HH:MM:SS, where HH can exceed 24) to total seconds.
-    
-    Raises ValueError on invalid formats or out-of-range minutes/seconds.
-    """
-    match = TIME_PATTERN.match(time_str.strip())
-    if not match:
-        raise ValueError(f"Invalid time format: '{time_str}'. Expected HH:MM or HH:MM:SS.")
-    hours = int(match.group(1))
-    minutes = int(match.group(2))
-    seconds = int(match.group(3)) if match.group(3) is not None else 0
-    return hours * 3600 + minutes * 60 + seconds
-
-
-def format_seconds_to_gtfs_time(seconds: int, raw_text: Optional[str] = None) -> tuple[str, str, int]:
-    """Convert integer seconds to (raw_time, normalized_time, day_offset).
-    
-    Preserves raw GTFS hours (even when >= 24) and provides normalized 24h clock with day offset.
-    """
-    hours = seconds // 3600
-    minutes = (seconds % 3600) // 60
-    secs = seconds % 60
-    raw = raw_text if raw_text else f"{hours:02d}:{minutes:02d}:{secs:02d}"
-    day_offset = hours // 24
-    norm_hours = hours % 24
-    normalized = f"{norm_hours:02d}:{minutes:02d}:{secs:02d}"
-    return raw, normalized, day_offset
 
 
 @router.get(
@@ -754,4 +722,143 @@ def get_transfer_routes(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Database query error while searching transfer routes.",
+        )
+
+
+@router.get(
+    "/two-transfer",
+    response_model=TwoTransferSearchResult,
+    summary="Search Two-Transfer BMTC Bus Routes",
+    description=(
+        "Find bounded schedule-aware two-transfer (three-leg) bus routes between two BMTC stops "
+        "using cached pattern topology and per-round SQL batching."
+    ),
+)
+def get_two_transfer_routes(
+    from_stop_id: str = Query(..., description="BMTC origin stop ID (e.g. '3GQJEct5')"),
+    to_stop_id: str = Query(..., description="BMTC destination stop ID (e.g. '7NXqKVZS')"),
+    day: Optional[str] = Query(None, description="Optional service day filter: monday through sunday"),
+    departure_after: Optional[str] = Query(
+        None,
+        description="Optional earliest departure time (HH:MM:SS or HH:MM, defaults to 06:00:00)",
+    ),
+    min_transfer_minutes: int = Query(5, ge=1, le=120, description="Minimum transfer wait in minutes (default: 5)"),
+    max_transfer_minutes: int = Query(45, ge=1, le=240, description="Maximum transfer wait in minutes (default: 45)"),
+    limit: int = Query(5, ge=1, le=10, description="Maximum two-transfer options to return (default: 5, max: 10)"),
+) -> TwoTransferSearchResult:
+    """Execute bounded three-round two-transfer route search between origin and destination stops."""
+    return search_two_transfer_routes(
+        from_stop_id=from_stop_id,
+        to_stop_id=to_stop_id,
+        day=day,
+        departure_after=departure_after,
+        min_transfer_minutes=min_transfer_minutes,
+        max_transfer_minutes=max_transfer_minutes,
+        limit=limit,
+    )
+
+
+class RouteCatalogItem(BaseModel):
+    route_id: str
+    route_short_name: str
+    route_long_name: str
+    route_desc: Optional[str] = None
+    start_stop_name: Optional[str] = None
+    end_stop_name: Optional[str] = None
+    pattern_count: int = 0
+    max_stops: Optional[int] = None
+
+
+class RouteCatalogResponse(BaseModel):
+    total_routes: int
+    limit: int
+    offset: int
+    routes: list[RouteCatalogItem]
+
+
+@router.get(
+    "",
+    response_model=RouteCatalogResponse,
+    summary="List BMTC Routes Catalog",
+    description="Browse and filter available BMTC bus routes from the read-only GTFS database.",
+)
+def list_routes_catalog(
+    q: Optional[str] = Query(None, description="Filter by route number, route name, or description"),
+    limit: int = Query(24, ge=1, le=100, description="Maximum routes to return (default: 24, max: 100)"),
+    offset: int = Query(0, ge=0, description="Pagination offset (default: 0)"),
+) -> RouteCatalogResponse:
+    """Return paginated BMTC routes with starting/ending stops and pattern metadata."""
+    cleaned_q = q.strip() if q else ""
+    try:
+        with get_db_connection() as conn:
+            where_sql = ""
+            params: list[object] = []
+            if cleaned_q:
+                like_val = f"%{cleaned_q}%"
+                where_sql = (
+                    "WHERE r.route_short_name LIKE ? "
+                    "OR r.route_long_name LIKE ? "
+                    "OR COALESCE(r.route_desc, '') LIKE ?"
+                )
+                params = [like_val, like_val, like_val]
+
+            total_row = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM routes r {where_sql}",
+                params,
+            ).fetchone()
+            total_routes = int(total_row["cnt"]) if total_row else 0
+
+            rows = conn.execute(
+                f"""
+                SELECT
+                    r.route_id,
+                    r.route_short_name,
+                    r.route_long_name,
+                    r.route_desc,
+                    COUNT(tp.pattern_id) AS pattern_count,
+                    MAX(tp.stop_count) AS max_stops,
+                    COALESCE(
+                        MAX(CASE WHEN tp.direction_id = 0 THEN s_orig.stop_name END),
+                        MIN(s_orig.stop_name)
+                    ) AS start_stop_name,
+                    COALESCE(
+                        MAX(CASE WHEN tp.direction_id = 0 THEN s_dest.stop_name END),
+                        MIN(s_dest.stop_name)
+                    ) AS end_stop_name
+                FROM routes r
+                LEFT JOIN trip_patterns tp ON tp.route_id = r.route_id
+                LEFT JOIN stops s_orig ON s_orig.stop_id = tp.origin_stop_id
+                LEFT JOIN stops s_dest ON s_dest.stop_id = tp.destination_stop_id
+                {where_sql}
+                GROUP BY r.route_id
+                ORDER BY r.route_short_name ASC, r.route_id ASC
+                LIMIT ? OFFSET ?
+                """,
+                [*params, limit, offset],
+            ).fetchall()
+
+            items = [
+                RouteCatalogItem(
+                    route_id=row["route_id"],
+                    route_short_name=row["route_short_name"],
+                    route_long_name=row["route_long_name"],
+                    route_desc=row["route_desc"],
+                    start_stop_name=row["start_stop_name"],
+                    end_stop_name=row["end_stop_name"],
+                    pattern_count=int(row["pattern_count"] or 0),
+                    max_stops=int(row["max_stops"]) if row["max_stops"] is not None else None,
+                )
+                for row in rows
+            ]
+
+        return RouteCatalogResponse(
+            total_routes=total_routes,
+            limit=limit,
+            offset=offset,
+            routes=items,
+        )
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database query error while listing BMTC routes.",
         )

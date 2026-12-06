@@ -1,0 +1,182 @@
+{
+  "experiment_type": "synthetic_ml_crowd_prototype",
+  "is_synthetic_data": true,
+  "validated_on_real_passenger_counts": false,
+  "selected_model": "HistGradientBoostingClassifier",
+  "dataset_path": "data\\processed\\synthetic_crowd_dataset.csv",
+  "split_method": "StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42) grouped by trip_id",
+  "train_rows": 7136,
+  "test_rows": 1783,
+  "train_trips": 1200,
+  "test_trips": 300,
+  "trip_overlap_count": 0,
+  "feature_columns": [
+    "direction_id",
+    "stop_sequence",
+    "pattern_stop_count",
+    "stop_progress_ratio",
+    "is_weekend",
+    "departure_seconds",
+    "hour_of_day",
+    "stop_connectivity_patterns",
+    "route_pattern_count",
+    "day_of_week",
+    "time_period"
+  ],
+  "numeric_features": [
+    "direction_id",
+    "stop_sequence",
+    "pattern_stop_count",
+    "stop_progress_ratio",
+    "is_weekend",
+    "departure_seconds",
+    "hour_of_day",
+    "stop_connectivity_patterns",
+    "route_pattern_count"
+  ],
+  "categorical_features": [
+    "day_of_week",
+    "time_period"
+  ],
+  "target_column": "synthetic_crowd_level",
+  "class_labels": [
+    "LOW",
+    "MEDIUM",
+    "HIGH",
+    "VERY_HIGH"
+  ],
+  "label_to_index": {
+    "LOW": 0,
+    "MEDIUM": 1,
+    "HIGH": 2,
+    "VERY_HIGH": 3
+  },
+  "candidate_evaluations": [
+    {
+      "model_name": "RandomForestClassifier",
+      "accuracy": 0.7426,
+      "macro_f1": 0.7102,
+      "per_class_metrics": {
+        "LOW": {
+          "precision": 0.7568,
+          "recall": 0.5385,
+          "f1_score": 0.6292,
+          "support": 104
+        },
+        "MEDIUM": {
+          "precision": 0.7459,
+          "recall": 0.8263,
+          "f1_score": 0.7841,
+          "support": 668
+        },
+        "HIGH": {
+          "precision": 0.7418,
+          "recall": 0.7248,
+          "f1_score": 0.7332,
+          "support": 745
+        },
+        "VERY_HIGH": {
+          "precision": 0.7303,
+          "recall": 0.6617,
+          "f1_score": 0.6943,
+          "support": 266
+        }
+      },
+      "confusion_matrix_labels": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "VERY_HIGH"
+      ],
+      "confusion_matrix": [
+        [
+          56,
+          48,
+          0,
+          0
+        ],
+        [
+          18,
+          552,
+          98,
+          0
+        ],
+        [
+          0,
+          140,
+          540,
+          65
+        ],
+        [
+          0,
+          0,
+          90,
+          176
+        ]
+      ]
+    },
+    {
+      "model_name": "HistGradientBoostingClassifier",
+      "accuracy": 0.7583,
+      "macro_f1": 0.7466,
+      "per_class_metrics": {
+        "LOW": {
+          "precision": 0.7551,
+          "recall": 0.7115,
+          "f1_score": 0.7327,
+          "support": 104
+        },
+        "MEDIUM": {
+          "precision": 0.7727,
+          "recall": 0.8144,
+          "f1_score": 0.793,
+          "support": 668
+        },
+        "HIGH": {
+          "precision": 0.7527,
+          "recall": 0.7356,
+          "f1_score": 0.7441,
+          "support": 745
+        },
+        "VERY_HIGH": {
+          "precision": 0.7352,
+          "recall": 0.6992,
+          "f1_score": 0.7168,
+          "support": 266
+        }
+      },
+      "confusion_matrix_labels": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "VERY_HIGH"
+      ],
+      "confusion_matrix": [
+        [
+          74,
+          30,
+          0,
+          0
+        ],
+        [
+          24,
+          544,
+          100,
+          0
+        ],
+        [
+          0,
+          130,
+          548,
+          67
+        ],
+        [
+          0,
+          0,
+          80,
+          186
+        ]
+      ]
+    }
+  ]
+}

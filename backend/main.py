@@ -1,11 +1,13 @@
 """FastAPI application entrypoint for BMTC Reliability and Crowd Prediction API."""
 
+import os
 import sqlite3
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend.database import get_db_connection, get_db_file_size, check_db_exists
+from backend.journey_intelligence import router as journey_intelligence_router
 from backend.routes import router as routes_router
 
 app = FastAPI(
@@ -17,16 +19,22 @@ app = FastAPI(
 )
 
 # Restricted CORS configuration for local React/Vite development frontend
-ORIGINS = [
+_DEFAULT_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
+_env_origins = os.getenv("BMTC_CORS_ORIGINS", "").strip()
+ORIGINS = (
+    [o.strip() for o in _env_origins.split(",") if o.strip()]
+    if _env_origins
+    else _DEFAULT_ORIGINS
+)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -84,4 +92,5 @@ def get_health() -> HealthResponse:
 
 
 app.include_router(routes_router)
+app.include_router(journey_intelligence_router)
 
