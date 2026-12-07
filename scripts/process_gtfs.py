@@ -18,8 +18,15 @@ import re
 import gzip
 from collections import defaultdict
 
-RAW_DIR = r"E:\bmtc\data\raw\bmtc_gtfs"
-PROCESSED_DIR = r"E:\bmtc\data\processed"
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RAW_DIR = os.getenv(
+    "BMTC_GTFS_RAW_DIR",
+    os.path.join(PROJECT_ROOT, "data", "raw", "bmtc_gtfs"),
+)
+PROCESSED_DIR = os.getenv(
+    "BMTC_PROCESSED_DIR",
+    os.path.join(PROJECT_ROOT, "data", "processed"),
+)
 DB_PATH = os.path.join(PROCESSED_DIR, "bmtc_gtfs.db")
 STOPS_JSON_PATH = os.path.join(PROCESSED_DIR, "stops_search.json")
 ANOMALY_LOG_PATH = os.path.join(PROCESSED_DIR, "anomalies_log.md")
