@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query, HTTPException, status
 from pydantic import BaseModel, Field
 
 from backend.database import get_db_connection
+from backend.crowd_prediction import CrowdPredictionResponse, predict_crowd_baseline
 from backend.schemas import (
     StopDetail,
     TIME_PATTERN,
@@ -228,6 +229,30 @@ def get_direct_routes(
                     options=[],
                 )
 
+            # Recheck the ordered stop list directly. This keeps the direction rule
+            # explicit even if a future query refactor changes the join semantics.
+            verified_patterns = []
+            for pat in matched_patterns:
+                cursor.execute(
+                    """SELECT stop_id FROM pattern_stops WHERE pattern_id = ?
+                       AND stop_sequence IN (?, ?) ORDER BY stop_sequence""",
+                    (pat["pattern_id"], pat["source_sequence"], pat["destination_sequence"]),
+                )
+                pair = [row["stop_id"] for row in cursor.fetchall()]
+                if pair == [orig_id, dest_id]:
+                    verified_patterns.append(pat)
+            matched_patterns = verified_patterns
+
+            if not matched_patterns:
+                return DirectRouteResponse(
+                    from_stop=from_stop,
+                    to_stop=to_stop,
+                    total_options=0,
+                    filter_day=day_col,
+                    filter_departure_after=filter_departure_str,
+                    options=[],
+                )
+
             # 6. Retrieve intermediate stops and trip schedules for each matched option
             route_options: list[DirectRouteOption] = []
 
@@ -278,6 +303,8 @@ def get_direct_routes(
                 if departure_seconds is not None:
                     trip_query_clauses.append("st_orig.departure_seconds >= ?")
                     trip_query_params.append(departure_seconds)
+                    trip_query_clauses.append("st_orig.departure_seconds <= ?")
+                    trip_query_params.append(departure_seconds + 3 * 60 * 60)
 
                 where_sql = " AND ".join(trip_query_clauses)
 
@@ -514,8 +541,8 @@ def get_transfer_routes(
 
             dep_after_clause = ""
             if departure_seconds is not None:
-                dep_after_clause = "AND st_orig.departure_seconds >= ?"
-                query_params.append(departure_seconds)
+                dep_after_clause = "AND st_orig.departure_seconds BETWEEN ? AND ?"
+                query_params.extend((departure_seconds, departure_seconds + 3 * 60 * 60))
 
             transfer_sql = f"""
             WITH leg1_pat AS MATERIALIZED (
@@ -862,3 +889,43 @@ def list_routes_catalog(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Database query error while listing BMTC routes.",
         )
+
+
+@router.get(
+    "/{route_id}/crowd",
+    response_model=CrowdPredictionResponse,
+    summary="Estimate Crowd for a BMTC Route",
+    description="Return a static GTFS schedule-based crowd estimate for a route at a requested time.",
+)
+def get_route_crowd_estimate(
+    route_id: str,
+    departure_time: str = Query(..., description="Local departure time (HH:MM or HH:MM:SS)"),
+    day: Optional[str] = Query(None, description="Service weekday"),
+) -> CrowdPredictionResponse:
+    """Estimate route crowd at its representative GTFS origin stop."""
+    try:
+        with get_db_connection() as conn:
+            row = conn.execute(
+                """SELECT tp.origin_stop_id FROM trip_patterns tp
+                   WHERE tp.route_id = ?
+                   ORDER BY tp.direction_id ASC, tp.pattern_id ASC LIMIT 1""",
+                (route_id,),
+            ).fetchone()
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database query error while finding the route origin stop.",
+        )
+
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Route was not found in the GTFS catalog.",
+        )
+
+    return predict_crowd_baseline(
+        stop_id=row["origin_stop_id"],
+        departure_time=departure_time,
+        day=day,
+        route_id=route_id,
+    )

@@ -22,6 +22,7 @@ from backend.routes import (
     get_direct_routes,
     get_transfer_routes,
 )
+from backend.route_sources import provider as route_data_provider
 from backend.schemas import StopDetail, VALID_DAYS, parse_gtfs_time_to_seconds
 from backend.topology import TopologyCache, get_topology_cache
 from backend.two_transfer import TwoTransferOption, search_two_transfer_routes
@@ -118,6 +119,7 @@ class JourneyIntelligenceResponse(BaseModel):
     ranking_method: str = "weighted_multi_criteria_v1"
     is_estimated: Literal[True] = True
     estimations_disclaimer: str = INTELLIGENCE_DISCLAIMER
+    route_data_source: dict[str, Any]
 
 
 def _compute_enrichment_status(items: list[Optional[Any]]) -> EnrichmentStatus:
@@ -435,6 +437,7 @@ def compute_journey_intelligence(
         two_transfer_metadata=two_transfer_meta,
         ranked_journeys=ranked_journeys,
         best_journey=best_journey,
+        route_data_source=route_data_provider.status(),
     )
 
 

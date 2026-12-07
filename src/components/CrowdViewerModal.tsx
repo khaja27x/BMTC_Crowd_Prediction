@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Bus, Shuffle, Users, X } from 'lucide-react'
+import { useEffect } from 'react'
+import { Bus, Users, X } from 'lucide-react'
 import high1Img from '../assets/crowd/high1.png.jpeg'
 import high2Img from '../assets/crowd/high2.png.jpeg'
 import medium1Img from '../assets/crowd/medium1.png.jpeg'
@@ -21,6 +21,7 @@ const CROWD_IMAGES: Record<CrowdLevel, readonly [string, string]> = {
 
 interface CrowdViewerModalProps {
   journey: RankedJourney | null
+  imageIndex: 0 | 1
   data: JourneyIntelligenceResponse | null
   onClose: () => void
 }
@@ -64,13 +65,10 @@ function getLegCrowds(
 
 export default function CrowdViewerModal({
   journey,
+  imageIndex,
   data,
   onClose,
 }: CrowdViewerModalProps) {
-  const [imageIndex, setImageIndex] = useState<0 | 1>(() =>
-    Math.random() < 0.5 ? 0 : 1,
-  )
-
   // Close on Escape key
   useEffect(() => {
     if (!journey) return
@@ -101,11 +99,6 @@ export default function CrowdViewerModal({
       : null
 
   const currentImage = crowdLevel ? CROWD_IMAGES[crowdLevel][imageIndex] : null
-
-  const handleShuffle = () => {
-    if (!crowdLevel) return
-    setImageIndex((prev) => (prev === 0 ? 1 : 0))
-  }
 
   return (
     <div
@@ -196,9 +189,6 @@ export default function CrowdViewerModal({
                 alt={`Estimated ${crowdLevel} crowd visualization for ${journey.route_summary} (view ${imageIndex + 1})`}
                 className="w-full max-h-[50vh] object-contain rounded-xl"
               />
-              <span className="mt-2 text-[11px] font-medium text-slate-500">
-                Visualization {imageIndex + 1} of 2 ({crowdLevel} crowd level)
-              </span>
             </div>
           ) : (
             <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm text-slate-600">
@@ -215,17 +205,6 @@ export default function CrowdViewerModal({
             </p>
 
             <div className="flex items-center gap-2 self-end sm:self-auto">
-              {crowdLevel && (
-                <button
-                  type="button"
-                  onClick={handleShuffle}
-                  aria-label="Shuffle crowd visualization image"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-[#13845B] text-white hover:bg-[#0f6c4a] transition-colors cursor-pointer shadow-sm"
-                >
-                  <Shuffle className="w-4 h-4" />
-                  <span>Shuffle</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={onClose}

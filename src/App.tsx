@@ -24,10 +24,8 @@ import { JourneyApiError, searchJourneyIntelligence } from './api/journeyApi'
 import AboutPage from './components/AboutPage'
 import JourneyResults from './components/JourneyResults'
 import RoutesPage from './components/RoutesPage'
-import type {
-  JourneyIntelligenceResponse,
-  JourneyMode,
-} from './types/journey'
+import InsightsPage from './components/InsightsPage'
+import type { JourneyIntelligenceResponse } from './types/journey'
 
 interface Stop {
   stop_id: string
@@ -57,17 +55,11 @@ export default function App() {
   
   // Form submission and validation states
   const [validationError, setValidationError] = useState<string | null>(null)
-  const [selectedDay, setSelectedDay] = useState<string>('monday')
-  const [departureAfter, setDepartureAfter] = useState<string>('08:00')
-  const [selectedModes, setSelectedModes] = useState<JourneyMode[]>([
-    'direct',
-    'one_transfer',
-    'two_transfer',
-  ])
   const [isLoading, setIsLoading] = useState(false)
   const [apiError, setApiError] = useState<string | null>(null)
   const [journeyResult, setJourneyResult] =
     useState<JourneyIntelligenceResponse | null>(null)
+  const [showJourneyResults, setShowJourneyResults] = useState(false)
 
   // Refs for click outside handling
   const fromContainerRef = useRef<HTMLDivElement>(null)
@@ -224,16 +216,6 @@ export default function App() {
     setToDropdownOpen(false)
   }
 
-  const toggleMode = (mode: JourneyMode) => {
-    setSelectedModes((prev) => {
-      if (prev.includes(mode)) {
-        if (prev.length === 1) return prev
-        return prev.filter((m) => m !== mode)
-      }
-      return [...prev, mode]
-    })
-  }
-
   const executeSearch = async () => {
     if (isLoading) return
     const trimmedFrom = fromLocation.trim()
@@ -276,19 +258,34 @@ export default function App() {
     setValidationError(null)
     setApiError(null)
     setIsLoading(true)
+    setShowJourneyResults(true)
 
     searchAbortRef.current?.abort()
     const controller = new AbortController()
     searchAbortRef.current = controller
+
+    const now = new Date()
+    const serviceDays = [
+      'sunday',
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'saturday',
+    ]
+    const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes(),
+    ).padStart(2, '0')}`
 
     try {
       const response = await searchJourneyIntelligence(
         {
           from_stop_id: selectedFromStop.stop_id,
           to_stop_id: selectedToStop.stop_id,
-          day: selectedDay || null,
-          departure_after: departureAfter.trim() || null,
-          modes: selectedModes,
+          day: serviceDays[now.getDay()],
+          departure_after: currentTime,
+          modes: ['direct', 'one_transfer', 'two_transfer'],
           min_transfer_minutes: 5,
           max_transfer_minutes: 45,
           limit_per_mode: 5,
@@ -296,6 +293,7 @@ export default function App() {
         { signal: controller.signal },
       )
       setJourneyResult(response)
+      setShowJourneyResults(true)
     } catch (err) {
       const msg =
         err instanceof JourneyApiError
@@ -313,6 +311,14 @@ export default function App() {
     void executeSearch()
   }
 
+  const navigateTo = (
+    destination: 'Home' | 'Plan Journey' | 'Routes' | 'About' | 'Crowd Prediction' | 'Schedule Reliability',
+  ) => {
+    setActiveNav(destination)
+    setMobileMenuOpen(false)
+    if (destination === 'Plan Journey') setShowJourneyResults(false)
+  }
+
   const navItems = [
     { name: 'Home', icon: Home },
     { name: 'Plan Journey', icon: Map },
@@ -323,6 +329,7 @@ export default function App() {
   const featureCards = [
     {
       title: 'BMTC Buses',
+      destination: 'Routes' as const,
       subtitle: '',
       icon: Bus,
       badgeBg: 'bg-sky-400',
@@ -333,8 +340,9 @@ export default function App() {
       textAccent: 'text-sky-100',
     },
     {
-      title: 'Real-time',
-      subtitle: 'Crowd Prediction',
+      title: 'Crowd Prediction',
+      destination: 'Crowd Prediction' as const,
+      subtitle: 'Schedule-based estimates · Not live',
       icon: Users,
       badgeBg: 'bg-emerald-500',
       badgeShadow: 'shadow-emerald-500/30',
@@ -344,8 +352,9 @@ export default function App() {
       textAccent: 'text-emerald-100',
     },
     {
-      title: 'Bus Reliability',
-      subtitle: 'Schedule & reliability insights',
+      title: 'Schedule Reliability',
+      destination: 'Schedule Reliability' as const,
+      subtitle: 'Duration, service patterns & transfer risk',
       icon: Clock,
       badgeBg: 'bg-violet-600',
       badgeShadow: 'shadow-violet-600/30',
@@ -356,6 +365,7 @@ export default function App() {
     },
     {
       title: 'Route Planning',
+      destination: 'Plan Journey' as const,
       subtitle: 'Journey planning',
       icon: Route,
       badgeBg: 'bg-amber-500',
@@ -445,6 +455,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => navigateTo('Plan Journey')}
               className="cursor-pointer group flex items-center gap-1.5 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-sky-400 to-blue-600 hover:from-sky-500 hover:to-blue-700 shadow-[0_4px_16px_rgba(37,99,235,0.35)] hover:shadow-[0_6px_20px_rgba(37,99,235,0.5)] transition-all active:scale-95"
             >
               <span>Get Started</span>
@@ -502,6 +513,29 @@ export default function App() {
         <RoutesPage />
       ) : activeNav === 'About' ? (
         <AboutPage />
+      ) : activeNav === 'Crowd Prediction' || activeNav === 'Schedule Reliability' ? (
+        <InsightsPage
+          kind={activeNav === 'Crowd Prediction' ? 'crowd' : 'reliability'}
+          onHome={() => navigateTo('Home')}
+          onPlanJourney={() => navigateTo('Plan Journey')}
+        />
+      ) : activeNav === 'Plan Journey' && showJourneyResults ? (
+        <main className="relative z-20 flex-1 max-w-6xl mx-auto w-full px-4 sm:px-8 py-6 sm:py-10">
+          <button
+            type="button"
+            onClick={() => setShowJourneyResults(false)}
+            className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/70 bg-white/75 px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-white"
+          >
+            <ArrowRight className="h-4 w-4 rotate-180" />
+            Change stops
+          </button>
+          <JourneyResults
+            data={journeyResult}
+            isLoading={isLoading}
+            error={apiError}
+            onRetry={() => void executeSearch()}
+          />
+        </main>
       ) : activeNav === 'Plan Journey' ? (
         /* Journey Planner Form View */
         <main className="relative z-20 flex-1 flex flex-col justify-center items-center max-w-7xl mx-auto w-full px-4 sm:px-8 py-8 sm:py-14">
@@ -758,75 +792,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Schedule & Mode Filters */}
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <div className="rounded-2xl bg-white/80 border border-slate-200/90 px-3 py-2 text-left">
-                  <label
-                    htmlFor="day-select"
-                    className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider"
-                  >
-                    Day
-                  </label>
-                  <select
-                    id="day-select"
-                    value={selectedDay}
-                    onChange={(e) => setSelectedDay(e.target.value)}
-                    className="w-full bg-transparent text-slate-900 font-medium text-xs sm:text-sm focus:outline-none cursor-pointer"
-                  >
-                    <option value="">Any day</option>
-                    <option value="monday">Monday</option>
-                    <option value="tuesday">Tuesday</option>
-                    <option value="wednesday">Wednesday</option>
-                    <option value="thursday">Thursday</option>
-                    <option value="friday">Friday</option>
-                    <option value="saturday">Saturday</option>
-                    <option value="sunday">Sunday</option>
-                  </select>
-                </div>
-
-                <div className="rounded-2xl bg-white/80 border border-slate-200/90 px-3 py-2 text-left">
-                  <label
-                    htmlFor="departure-time-input"
-                    className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider"
-                  >
-                    Departure After
-                  </label>
-                  <input
-                    id="departure-time-input"
-                    type="time"
-                    value={departureAfter}
-                    onChange={(e) => setDepartureAfter(e.target.value)}
-                    className="w-full bg-transparent text-slate-900 font-medium text-xs sm:text-sm focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
-                {(
-                  [
-                    { id: 'direct', label: 'Direct' },
-                    { id: 'one_transfer', label: '1-Transfer' },
-                    { id: 'two_transfer', label: '2-Transfer' },
-                  ] as const
-                ).map((mode) => {
-                  const active = selectedModes.includes(mode.id)
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => toggleMode(mode.id)}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#13845B] text-white border-[#13845B]'
-                          : 'bg-white/80 text-slate-600 border-slate-300 hover:border-slate-400'
-                      }`}
-                    >
-                      {mode.label}
-                    </button>
-                  )
-                })}
-              </div>
-
               {/* Validation Error Alert */}
               {validationError && (
                 <div
@@ -860,14 +825,6 @@ export default function App() {
             </form>
           </div>
 
-          <div className="w-full max-w-3xl">
-            <JourneyResults
-              data={journeyResult}
-              isLoading={isLoading}
-              error={apiError}
-              onRetry={() => void executeSearch()}
-            />
-          </div>
         </main>
       ) : (
         <>
@@ -892,7 +849,7 @@ export default function App() {
               <div className="mt-6 sm:mt-7">
                 <button
                   type="button"
-                  onClick={() => setActiveNav('Plan Journey')}
+                  onClick={() => navigateTo('Plan Journey')}
                   className="cursor-pointer group inline-flex items-center gap-2.5 px-6 sm:px-7 py-3 sm:py-3.5 rounded-full font-semibold text-sm sm:text-base text-white bg-blue-600 hover:bg-blue-700 shadow-[0_8px_25px_rgba(37,99,235,0.45)] hover:shadow-[0_12px_32px_rgba(37,99,235,0.6)] transition-all duration-200 active:scale-95"
                 >
                   <Network className="w-4 h-4 sm:w-5 sm:h-5 text-white/95" />
@@ -909,9 +866,12 @@ export default function App() {
               {featureCards.map((card) => {
                 const Icon = card.icon
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={card.title}
-                    className={`relative overflow-hidden rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 flex items-center gap-3.5 backdrop-blur-xl border ${card.borderGlow} ${card.cardBg} ${card.glowShadow} transition-all duration-300 hover:-translate-y-1 text-left min-h-[72px] sm:min-h-[80px]`}
+                    onClick={() => navigateTo(card.destination)}
+                    aria-label={`${card.title}${card.subtitle ? `: ${card.subtitle}` : ''}`}
+                    className={`relative w-full overflow-hidden rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 flex items-center gap-3.5 backdrop-blur-xl border ${card.borderGlow} ${card.cardBg} ${card.glowShadow} transition-all duration-300 hover:-translate-y-1 text-left min-h-[72px] sm:min-h-[80px] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-sky-700`}
                   >
                     {/* Icon Badge */}
                     <div
@@ -933,7 +893,7 @@ export default function App() {
                         </span>
                       )}
                     </div>
-                  </div>
+                  </button>
                 )
               })}
             </div>

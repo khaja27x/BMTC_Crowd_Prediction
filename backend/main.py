@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from backend.database import get_db_connection, get_db_file_size, check_db_exists
 from backend.journey_intelligence import router as journey_intelligence_router
 from backend.routes import router as routes_router
+from backend.route_sources import provider as route_data_provider
 
 app = FastAPI(
     title="AI-Based BMTC Reliability and Crowd Prediction System API",
@@ -47,6 +48,17 @@ class HealthResponse(BaseModel):
     total_routes: int
 
 
+class RouteDataSourceStatus(BaseModel):
+    provider: str
+    enabled: bool
+    available: bool
+    fetched_at: str | None = None
+    cache_ttl_seconds: int
+    reference: str
+    fallback: str
+    last_error: str | None = None
+
+
 @app.get(
     "/api/health",
     response_model=HealthResponse,
@@ -61,14 +73,12 @@ def get_health() -> HealthResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Transit database is not initialized or file is missing.",
         )
-
     try:
         file_size = get_db_file_size()
         with get_db_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) AS count FROM stops;")
             stops_count = int(cursor.fetchone()["count"])
-
             cursor.execute("SELECT COUNT(*) AS count FROM routes;")
             routes_count = int(cursor.fetchone()["count"])
 
@@ -89,6 +99,17 @@ def get_health() -> HealthResponse:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal service health check failure.",
         )
+
+
+@app.get(
+    "/api/route-data/source",
+    response_model=RouteDataSourceStatus,
+    summary="Route data source and fallback status",
+    tags=["System"],
+)
+def get_route_data_source_status() -> RouteDataSourceStatus:
+    """Report provider configuration without making an upstream request."""
+    return RouteDataSourceStatus(**route_data_provider.status())
 
 
 app.include_router(routes_router)

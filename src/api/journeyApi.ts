@@ -2,6 +2,7 @@ import type {
   JourneyIntelligenceRequest,
   JourneyIntelligenceResponse,
   RouteCatalogResponse,
+  CrowdPredictionResponse,
 } from '../types/journey'
 
 const RAW_BASE_URL =
@@ -138,6 +139,33 @@ export async function fetchRoutesCatalog(params: {
     }
     throw new JourneyApiError(
       'Backend service is unavailable. Make sure the FastAPI server is running and reachable.',
+      'network',
+    )
+  }
+}
+
+export async function fetchRouteCrowdEstimate(
+  routeId: string,
+  departureTime: string,
+  day: string,
+): Promise<CrowdPredictionResponse> {
+  const searchParams = new URLSearchParams({ departure_time: departureTime, day })
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/api/routes/${encodeURIComponent(routeId)}/crowd?${searchParams.toString()}`,
+    )
+    if (!response.ok) {
+      throw new JourneyApiError(
+        `Unable to estimate crowd for this route (HTTP ${response.status}).`,
+        'http',
+        response.status,
+      )
+    }
+    return (await response.json()) as CrowdPredictionResponse
+  } catch (err) {
+    if (err instanceof JourneyApiError) throw err
+    throw new JourneyApiError(
+      'Could not load this route’s crowd estimate. Check that the backend is running.',
       'network',
     )
   }

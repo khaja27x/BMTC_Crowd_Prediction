@@ -203,6 +203,18 @@ export interface JourneyIntelligenceResponse {
   ranking_method: string
   is_estimated: true
   estimations_disclaimer: string
+  route_data_source?: RouteDataSourceStatus
+}
+
+export interface RouteDataSourceStatus {
+  provider: string
+  enabled: boolean
+  available: boolean
+  fetched_at?: string | null
+  cache_ttl_seconds: number
+  reference: string
+  fallback: string
+  last_error?: string | null
 }
 
 export interface RouteCatalogItem {
